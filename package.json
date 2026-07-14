@@ -1,0 +1,16 @@
+{
+  "name": "chapaev-relay",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Minimal WebSocket signaling relay for Chapaev's peer-to-peer online play. Relays SDP/ICE handshake messages between two clients sharing a room code; no game data passes through it.",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "dependencies": {
+    "ws": "^8.18.0"
+  }
+}
