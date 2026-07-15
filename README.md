@@ -47,9 +47,48 @@ account before that, its instructions are kept below as an alternative.)
    wss://chapaev-relay.onrender.com
    ```
 
-5. In the Chapaev app, open **Settings → Networking** and paste that
-   `wss://...` URL into the **Relay server** field. That's it — "Play
-   online" now routes its connection setup through your relay.
+5. If you're running the official app build, it's already pointed at
+   `wss://chapaev-relay.onrender.com` by default (see
+   `defaultRelayServerUrl` in `lib/network/network_settings_store.dart`)
+   — there's no in-app settings screen for this anymore. If you're
+   running your own fork/build, update that constant to your own
+   `wss://...` URL before building.
+
+## TURN (needed for reliable connections)
+
+STUN alone (the default: Google's public STUN server) is enough to get
+two players connected when both are behind an ordinary home NAT, but it
+fails whenever either player is behind a **symmetric NAT or carrier-grade
+NAT** — very common on mobile networks and some corporate/public Wi-Fi.
+In that case WebRTC needs a **TURN** server to relay the actual game
+traffic (not just the signaling this relay already handles).
+
+This server can proxy free TURN credentials from the
+[Open Relay Project](https://www.metered.ca/tools/openrelay/) (Metered.ca,
+20 GB/month free) via its own `/turn-credentials` endpoint, so the API
+key never has to be embedded in the public client bundle (the Flutter web
+build is served straight from GitHub Pages with no server of its own —
+anything in it is public).
+
+1. Sign up for a free account at [metered.ca](https://www.metered.ca/) →
+   create an app (e.g. `chapaev`) → grab its **API key** from the
+   dashboard. Your app's TURN endpoint will be
+   `https://<your-app-name>.metered.live`.
+2. On Render, open your relay service → **Environment** tab → add two
+   environment variables:
+   - `METERED_API_KEY` — the API key from step 1.
+   - `METERED_APP_NAME` — the app name from step 1 (the `<your-app-name>`
+     part of `https://<your-app-name>.metered.live`).
+3. Save — Render redeploys the service automatically. Once it's back up,
+   `GET https://chapaev-relay.onrender.com/turn-credentials` should
+   return a JSON array of ICE servers instead of
+   `{"error":"turn-not-configured"}`.
+
+The app fetches this automatically on every connection attempt (with a
+5-second timeout and an in-memory 1-hour cache on the server side, so it
+doesn't hit Metered's API on every single game) and falls back to
+STUN-only if it's unset or unreachable — nothing breaks if you skip this
+section, connections are just less reliable on strict networks.
 
 ### Alternative: Koyeb (only if you already have a pre-acquisition free-tier account)
 
@@ -70,12 +109,10 @@ Same idea, different dashboard:
   minute to wake up; Koyeb: ~1 hour idle, wakes in a few seconds). The
   first "Host" or "Join" after a quiet period may take a bit longer —
   once warm, connections are fast.
-- **No TURN.** This relay only handles signaling (finding the peer and
-  exchanging the handshake); the actual game connection still relies on
-  the STUN server configured in Settings for NAT traversal. If two
-  players are behind especially strict NATs (e.g. some mobile carriers
-  or corporate networks), the connection may still fail — that would
-  need a TURN relay, which is a separate piece of infrastructure.
+- **TURN is optional but recommended.** See the "TURN" section above —
+  without it, connections between players on strict/mobile NATs will
+  fail with "The connection could not be established."
 - **Running it locally** for testing: `npm install && npm start`, then
-  point the app's relay server setting at `ws://localhost:8080` (only
-  reachable from the same machine/network, obviously).
+  point `defaultRelayServerUrl` (see step 5 above) at
+  `ws://localhost:8080` (only reachable from the same machine/network,
+  obviously).

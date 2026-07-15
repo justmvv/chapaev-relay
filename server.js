@@ -20,12 +20,67 @@
  *   server -> client  {"type":"signal","payload":{...}} (relayed verbatim
  *                                                         to the other peer)
  *   server -> client  {"type":"peer-left"}               (on disconnect)
+ *
+ * It also exposes one plain HTTP endpoint, GET /turn-credentials, which
+ * proxies the Open Relay Project's (Metered.ca) TURN credentials API. STUN
+ * alone can't get two players connected when either of them is behind a
+ * symmetric NAT or carrier-grade NAT (common on mobile networks) — that
+ * needs a TURN server to relay the actual WebRTC traffic. The API key for
+ * that service lives only in this server's environment (METERED_API_KEY /
+ * METERED_APP_NAME below), never in the client bundle, since the client is
+ * a public, unauthenticated GitHub Pages / APK build.
  */
 
 const http = require('http');
+const https = require('https');
 const { WebSocketServer } = require('ws');
 
 const PORT = process.env.PORT || 8080;
+
+// Free TURN credentials via the Open Relay Project (metered.ca). Sign up
+// for a free account, create an app, and set these two as environment
+// variables on your host (e.g. Render's dashboard) — see README.md. If
+// they're unset, /turn-credentials just reports itself as unconfigured and
+// clients fall back to STUN-only (direct P2P still works for most NATs).
+const METERED_API_KEY = process.env.METERED_API_KEY || '';
+const METERED_APP_NAME = process.env.METERED_APP_NAME || '';
+const TURN_CACHE_TTL_MS = 60 * 60 * 1000; // Metered's credentials are valid for hours; avoid refetching every request.
+
+let turnCache = null; // { servers, expiresAt }
+
+function fetchTurnCredentials() {
+  return new Promise((resolve, reject) => {
+    const url =
+      `https://${METERED_APP_NAME}.metered.live/api/v1/turn/credentials` +
+      `?apiKey=${encodeURIComponent(METERED_API_KEY)}`;
+    https
+      .get(url, (res) => {
+        if (res.statusCode !== 200) {
+          res.resume();
+          reject(new Error(`metered API returned ${res.statusCode}`));
+          return;
+        }
+        let body = '';
+        res.on('data', (chunk) => { body += chunk; });
+        res.on('end', () => {
+          try {
+            resolve(JSON.parse(body));
+          } catch (err) {
+            reject(err);
+          }
+        });
+      })
+      .on('error', reject);
+  });
+}
+
+async function getIceServers() {
+  if (!METERED_API_KEY || !METERED_APP_NAME) return null;
+  if (turnCache && turnCache.expiresAt > Date.now()) return turnCache.servers;
+  const servers = await fetchTurnCredentials();
+  turnCache = { servers, expiresAt: Date.now() + TURN_CACHE_TTL_MS };
+  return servers;
+}
 
 // Avoids visually ambiguous characters (0/O, 1/I/L) so a code read aloud
 // or handwritten is less likely to be mistyped.
@@ -115,7 +170,32 @@ function handleClose(ws) {
 }
 
 const server = http.createServer((req, res) => {
-  // Plain HTTP health check — Koyeb (and anyone else) can hit this to
+  const url = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
+
+  if (url.pathname === '/turn-credentials') {
+    // The app runs on GitHub Pages / as a native build with no server of
+    // its own, so this needs to be reachable cross-origin from anywhere.
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Content-Type', 'application/json');
+    getIceServers()
+      .then((servers) => {
+        if (!servers) {
+          res.writeHead(503);
+          res.end(JSON.stringify({ error: 'turn-not-configured' }));
+          return;
+        }
+        res.writeHead(200);
+        res.end(JSON.stringify(servers));
+      })
+      .catch((err) => {
+        console.error('turn-credentials fetch failed:', err.message);
+        res.writeHead(502);
+        res.end(JSON.stringify({ error: 'turn-fetch-failed' }));
+      });
+    return;
+  }
+
+  // Plain HTTP health check — Render (and anyone else) can hit this to
   // confirm the service is up without opening a WebSocket.
   res.writeHead(200, { 'Content-Type': 'text/plain' });
   res.end('chapaev relay ok\n');
