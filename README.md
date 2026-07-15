@@ -10,48 +10,66 @@ No accounts, no database, no game data. Once the two players' WebRTC
 data channel connects, they stop using this relay entirely and talk
 directly, peer-to-peer.
 
-## Deploying to Koyeb (free tier)
+## Deploying to Render (free tier)
 
-1. Push this `relay-server/` folder to its own GitHub repository (Koyeb
-   deploys from a repo). It can be a small standalone repo — it doesn't
-   need to live next to the Flutter app's source.
+Render is the recommended free host for this relay. (Koyeb was the
+original pick, but Mistral AI acquired Koyeb in February 2026 and closed
+free-tier signups to new accounts afterward — if you already had a Koyeb
+account before that, its instructions are kept below as an alternative.)
 
-2. In the [Koyeb dashboard](https://app.koyeb.com), create a new
-   service:
-   - Source: **GitHub**, pick the repo you just pushed.
-   - Koyeb auto-detects the `Dockerfile` — leave the build method as
-     Docker.
-   - Instance type: **Free**.
-   - Region: Frankfurt or Washington, D.C. (the two the free instance
-     supports).
-   - Port: Koyeb injects a `PORT` env var automatically and the server
-     already reads it (`process.env.PORT`), so you don't need to set
-     anything — just confirm the exposed port matches (8080 by default).
-   - Deploy.
+1. Push this `relay-server/` folder to its own GitHub repository. It can
+   be a small standalone repo — it doesn't need to live next to the
+   Flutter app's source.
 
-3. Once it's live, Koyeb gives you a public URL like:
+2. In the [Render dashboard](https://dashboard.render.com), click **New
+   → Web Service**, choose **Build and deploy from a Git repository**,
+   and connect/select the repo you just pushed.
+
+3. In the service creation form:
+   - **Language**: set to **Docker** (Render auto-detects the
+     `Dockerfile` at the repo root once you do).
+   - **Instance type**: **Free**.
+   - Everything else can stay at its default. Render injects its own
+     `PORT` env var (usually `10000`), and the server already reads it
+     (`process.env.PORT`), so no manual port configuration is needed.
+   - Click **Create Web Service**.
+
+4. Once the build finishes, Render gives you a public URL like:
 
    ```
-   https://chapaev-relay-<your-org>.koyeb.app
+   https://chapaev-relay.onrender.com
    ```
 
    The WebSocket endpoint is the same host, just `wss://` instead of
    `https://`:
 
    ```
-   wss://chapaev-relay-<your-org>.koyeb.app
+   wss://chapaev-relay.onrender.com
    ```
 
-4. In the Chapaev app, open **Settings → Networking** and paste that
+5. In the Chapaev app, open **Settings → Networking** and paste that
    `wss://...` URL into the **Relay server** field. That's it — "Play
    online" now routes its connection setup through your relay.
 
+### Alternative: Koyeb (only if you already have a pre-acquisition free-tier account)
+
+Same idea, different dashboard:
+
+1. Push `relay-server/` to its own GitHub repo (as above).
+2. In the [Koyeb dashboard](https://app.koyeb.com), create a new
+   service: Source **GitHub** → pick the repo → Koyeb auto-detects the
+   `Dockerfile` → Instance type **Free** → Region Frankfurt or
+   Washington, D.C. → Deploy.
+3. You'll get a URL like `https://chapaev-relay-<org>.koyeb.app`; use
+   `wss://` for the app's Relay server field, same as above.
+
 ## Notes
 
-- **Cold starts.** Koyeb's free instance scales to zero after an hour
-  with no traffic and wakes on the next request — the first "Host" or
-  "Join" after a quiet period may take a few extra seconds while it
-  spins back up. Once warm, connections are fast.
+- **Cold starts.** Free instances scale/spin down after a period of no
+  traffic and wake on the next request (Render: ~15 minutes idle, ~1
+  minute to wake up; Koyeb: ~1 hour idle, wakes in a few seconds). The
+  first "Host" or "Join" after a quiet period may take a bit longer —
+  once warm, connections are fast.
 - **No TURN.** This relay only handles signaling (finding the peer and
   exchanging the handshake); the actual game connection still relies on
   the STUN server configured in Settings for NAT traversal. If two
