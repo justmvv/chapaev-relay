@@ -42,8 +42,21 @@ const PORT = process.env.PORT || 8080;
 // variables on your host (e.g. Render's dashboard) — see README.md. If
 // they're unset, /turn-credentials just reports itself as unconfigured and
 // clients fall back to STUN-only (direct P2P still works for most NATs).
-const METERED_API_KEY = process.env.METERED_API_KEY || '';
-const METERED_APP_NAME = process.env.METERED_APP_NAME || '';
+//
+// METERED_APP_NAME is normalized defensively (strip an accidental
+// "https://" prefix, a trailing ".metered.live" or slash) because it's
+// easy to paste the whole URL Metered shows you instead of just the
+// subdomain, and that would silently build a broken URL below.
+function normalizeAppName(raw) {
+  return raw
+    .trim()
+    .replace(/^https?:\/\//, '')
+    .replace(/\.metered\.live.*$/, '')
+    .replace(/\/+$/, '');
+}
+
+const METERED_API_KEY = (process.env.METERED_API_KEY || '').trim();
+const METERED_APP_NAME = normalizeAppName(process.env.METERED_APP_NAME || '');
 const TURN_CACHE_TTL_MS = 60 * 60 * 1000; // Metered's credentials are valid for hours; avoid refetching every request.
 
 let turnCache = null; // { servers, expiresAt }
@@ -55,22 +68,25 @@ function fetchTurnCredentials() {
       `?apiKey=${encodeURIComponent(METERED_API_KEY)}`;
     https
       .get(url, (res) => {
-        if (res.statusCode !== 200) {
-          res.resume();
-          reject(new Error(`metered API returned ${res.statusCode}`));
-          return;
-        }
         let body = '';
         res.on('data', (chunk) => { body += chunk; });
         res.on('end', () => {
+          if (res.statusCode !== 200) {
+            // Include Metered's own response body (usually a short JSON
+            // error like {"error":"Invalid API Key"}) so this is
+            // diagnosable just by hitting /turn-credentials in a browser,
+            // without needing server log access.
+            reject(new Error(`metered API returned ${res.statusCode}: ${body.slice(0, 200)}`));
+            return;
+          }
           try {
             resolve(JSON.parse(body));
           } catch (err) {
-            reject(err);
+            reject(new Error(`metered API returned non-JSON: ${body.slice(0, 200)}`));
           }
         });
       })
-      .on('error', reject);
+      .on('error', (err) => reject(new Error(`request to metered API failed: ${err.message}`)));
   });
 }
 
@@ -190,7 +206,11 @@ const server = http.createServer((req, res) => {
       .catch((err) => {
         console.error('turn-credentials fetch failed:', err.message);
         res.writeHead(502);
-        res.end(JSON.stringify({ error: 'turn-fetch-failed' }));
+        // `detail` is Metered's own error text or a network error message —
+        // not a secret, safe to expose, and the fastest way to diagnose a
+        // misconfigured METERED_API_KEY/METERED_APP_NAME without server
+        // log access: just open /turn-credentials in a browser.
+        res.end(JSON.stringify({ error: 'turn-fetch-failed', detail: err.message }));
       });
     return;
   }
